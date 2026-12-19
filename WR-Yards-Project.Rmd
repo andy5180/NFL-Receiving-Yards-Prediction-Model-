@@ -1,0 +1,191 @@
+---
+title: "NFL WR MODEL"
+author: "Dillon Tan & Andy Flores"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+library(nflreadr)
+library(tidyverse)
+library(showtext)
+font_add_google("Oswald", "oswald")
+```
+
+## Setup
+
+```{r, echo = F}
+#load_nextgen_stats(stat_type = "receiving")
+wr_training_df = load_pfr_advstats(season = c(2024, 2023, 2022, 2021),stat_type = "rec", summary_level = "season") |> drop_na() |>
+  select(-c(season, player, pfr_id, tm, pos, loaded, rec_br))
+wr_test_df = load_pfr_advstats(season = 2025,stat_type = "rec", summary_level = "season")
+
+wr_training_df
+```
+
+## Initial Model Creation
+
+```{r pressure, echo = F}
+wr_lm = lm(yds ~ age + g + tgt + rec + rat + brk_tkl + drop + adot + td + x1d, data = wr_training_df)
+summary(wr_lm)
+```
+
+## Model Diagnostics
+
+```{r, echo = F}
+library(GGally)
+#ggpairs(wr_training_df |> select(yds, age, g, tgt, rec, rat, brk_tkl, drop, adot, td, x1d))
+ggpairs(wr_training_df[, c("yds", "age", "g", "tgt", "rec")], progress = F)
+ggpairs(wr_training_df[, c("yds", "rat", "brk_tkl", "drop", "adot", "td", "x1d")], progress = F)
+```
+
+Things to note targets and receptions are highly correlated suggesting multicolinarity which makes sense because to get receptions you need to get targeted. Thus we decided to drop rec. 
+
+```{r, warning=F, echo=F}
+ggplot(data = wr_lm, aes(x = .fitted, y = .stdresid)) + 
+  geom_point() +
+  labs(title = "Standerdized Residuals vs. Fitted Values",
+    x = "Fitted Values",
+    y = "Standerdized Residuals"
+  ) +
+  geom_hline(yintercept = 0, color = "#A71930", linewidth = 0.9, linetype = "dashed") +
+  geom_hline(yintercept = c(-2, 2), color = "#0072ce", linewidth = 0.9, linetype = "dashed") + 
+  theme_minimal() + 
+  theme(
+    text = element_text(family = "oswald", size = 10, face = "bold"),
+    plot.title = element_text(family = "oswald", size = 15, face = "bold")
+  )
+  
+```
+
+Residuals are fanning out suggesting heteroscedasticity. Suggesting we need to transform y. 
+
+```{r, warning=F, echo = F}
+ggplot(data.frame(res = rstandard(wr_lm)), aes(sample = res)) +
+  stat_qq(size = 1.5, alpha = 0.9) +
+  stat_qq_line(color = "#AA0000", linewidth = 1) +
+  labs(title = "Q-Q Plot of Standardized Residuals",
+       x = "Theoretical Quantiles",
+       y = "Standardized Residuals") +
+  theme_minimal() + 
+  theme(
+    text = element_text(family = "oswald", size = 10, face = "bold"),
+    plot.title = element_text(family = "oswald", size = 15, face = "bold")
+  )
+```
+
+Q-Q Plot suggesting non normality.  
+
+### Shapiro-Wilk & BP Test: 
+```{r, echo=F}
+library(lmtest)
+bptest(wr_lm)
+shapiro.test(residuals(wr_lm))
+```
+
+## Transfomring Model Columns
+
+```{r, echo=F}
+wr_lm_transformed = wr_lm = lm(sqrt(yds) ~ g + sqrt(tgt) + rat + brk_tkl + adot + td + x1d + age, data = wr_training_df)
+summary(wr_lm_transformed) 
+```
+Transformed y to deal with non constant variance and transformed tgt because it is right skewed. Side note we also dropped rec because of its relationship with tgt. 
+
+
+## Variable Selection
+
+```{r, echo = F}
+step(wr_lm_transformed, direction = "backward")
+```
+```{r, echo = F}
+step(wr_lm_transformed, direction = "backward", k = log(nrow(wr_training_df)))
+```
+
+## Final Model
+
+```{r, echo=F}
+plot(lm(formula = sqrt(yds) ~ sqrt(tgt) + rat + brk_tkl + adot + td + 
+    x1d + age, data = wr_training_df))
+```
+```{r, echo=F}
+final_wr_lm = lm(formula = sqrt(yds) ~ sqrt(tgt) + rat + brk_tkl + adot + 
+    x1d + age, data = wr_training_df)
+bptest(final_wr_lm)
+shapiro.test(residuals(final_wr_lm))
+summary(final_wr_lm)
+``` 
+
+All coefs are significant. 
+
+
+### Final Model Predictions 
+
+```{r, echo=F}
+rmse = function(x, y) sqrt(mean((x - y)^2, na.rm = TRUE))
+actual = wr_test_df$yds
+predicted = predict(final_wr_lm, newdata = wr_test_df)^2
+null_predictions = predict(lm(yds ~ 1, data = wr_test_df), newdata = wr_test_df)
+print(paste("Final Model RMSE: ", rmse(actual, predicted)))
+print(paste("Null Model RMSE: ", rmse(actual, null_predictions)))
+sd(wr_test_df$yds) 
+```
+### Final Model Graphs
+
+#### Actual vs Predictions 
+
+```{r, warning=F, echo = F}
+wr_test_df$pred = predicted
+
+ggplot(data = wr_test_df, aes(x = pred, y = yds)) + 
+  geom_point(color = "#AA0000") +  
+  geom_abline(slope = 1, intercept = 0, color = "#B3995D", linetype = "dashed", linewidth = 0.90) + 
+  theme_minimal() + 
+  labs(title = "Actual vs. Predicted Yards",
+       subtitle = "For 2025 NFL Season",
+       x = "Predicted Yards",
+       y = "Actual Yards") +
+   theme(
+    text = element_text(family = "oswald", size = 10, face = "bold"),
+    plot.title = element_text(family = "oswald", size = 18, face = "bold")
+  )
+```
+Following x=y pretty well. 
+
+### Final Model Residuals
+
+```{r, warning=F, echo = F}
+ggplot(data = final_wr_lm, aes(x = .fitted, y = .stdresid)) + 
+  geom_point() +
+  labs(title = "Standerdized Residuals vs. Fitted Values (Final Model)",
+    x = "Fitted Values",
+    y = "Standerdized Residuals"
+  ) +
+  geom_hline(yintercept = 0, color = "#A71930", linewidth = 0.9, linetype = "dashed") +
+  geom_hline(yintercept = c(-2, 2), color = "#0072ce", linewidth = 0.9, linetype = "dashed") + 
+  theme_minimal() + 
+  theme(
+    text = element_text(family = "oswald", size = 10, face = "bold"),
+    plot.title = element_text(family = "oswald", size = 15, face = "bold")
+  )
+  
+```
+
+Residuals look random
+
+### Final Model Q-Q Plot
+
+```{r, warning=F, echo = F}
+ggplot(data.frame(res = rstandard(final_wr_lm)), aes(sample = res)) +
+  stat_qq(size = 1.5, alpha = 0.9) +
+  stat_qq_line(color = "#AA0000", linewidth = 1) +
+  labs(title = "Q-Q Plot of Standardized Residuals (Final Model)",
+       x = "Theoretical Quantiles",
+       y = "Standardized Residuals") +
+  theme_minimal() + 
+  theme(
+    text = element_text(family = "oswald", size = 10, face = "bold"),
+    plot.title = element_text(family = "oswald", size = 15, face = "bold")
+  )
+```
+
+Residuals and QQ plot look much better. Residuals look random and QQ plot follows line much closer. 
