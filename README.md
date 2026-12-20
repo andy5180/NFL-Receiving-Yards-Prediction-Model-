@@ -31,10 +31,10 @@ Final model	~41.4
 The final model cuts prediction error from roughly 200 yards to about 41 yards compared with simply predicting the average.
 
 Repository Contents
-├── data/          # PFR receiving data (2020-2025)
-├── analysis.R     # data cleaning, modeling, and evaluation   <-- update filename
-├── slides/        # presentation slides                        <-- update if included
-└── README.md
+-data/          # PFR receiving data (2020-2025)
+-analysis.R     # data cleaning, modeling, and evaluation   <-- update filename
+-slides/        # presentation slides                        <-- update if included
+-README.md
 How to Run
 Clone the repository.
 Open the project in RStudio.
